@@ -1,0 +1,24 @@
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local audio, transcripts, model weights and experiment output
+/recordings/
+/transcripts/
+/models/
+/runs/
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.ogg
+*.onnx
+*.safetensors
+*.gguf
+
+# Workstation files
+.DS_Store
+Thumbs.db
