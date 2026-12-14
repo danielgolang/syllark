@@ -1,5 +1,7 @@
 # Syllark engineering journal
 
+[004 · When is a word safe to release?](004-release.md) · 14 December 2026
+
 [003 · Which delay are we reducing?](003-cpu.md) · 14 December 2026
 
 [002 · Can two tracks keep up with a call?](002-cpu.md) · 14 December 2026

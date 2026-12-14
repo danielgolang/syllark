@@ -8,7 +8,7 @@ Syllark is an open-source project to build a local streaming speech recognition 
 
 ## Engineering journal
 
-[Which delay are we reducing?](docs/journal/003-cpu.md) · [All entries](docs/journal/README.md)
+[When is a word safe to release?](docs/journal/004-release.md) · [All entries](docs/journal/README.md)
 
 ## The tricky part
 
