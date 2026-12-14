@@ -1,16 +1,16 @@
 # Syllark core design
 
-Status: draft, awaiting owner decisions and feasibility evidence
+Status: draft, first experiment approved in principle on 14 December 2026
 
 [Plan](plan.md) · [Vocabulary](../../docs/glossary.md) · [Prior research](../../docs/research/conversation.md)
 
 ## Decision under review
 
 Can a Windows x64 CPU keep up with two real-time files while preserving every
-revision and a responsive call track during interruptions? Propose Rust for
+revision and a responsive call track during interruptions? The owner selected Rust for
 the CLI and session logic, with one in-process sherpa-onnx recognizer, two
 online stream states and a separate comparison runner. No public binary API
-yet. No prototype, model download or timing experiment has run.
+yet. The backend remains replaceable. Compare B on the same model and hardware. No prototype, model download or timing experiment has run. See the [candidate screen](../../docs/journal/001-models.md). Nemotron 3.5 INT8 at 80 ms is proposed pending approval.
 
 ## Lessons from a different engine
 
@@ -35,7 +35,7 @@ queries cannot predict the cost of waiting for another live speaker.
 
 ## Two arrangements
 
-**A. Shared recognizer, one scheduling owner (preferred).** The session owns
+**A. Shared recognizer, one scheduling owner (first experiment).** The session owns
 the timeline and two bounded input queues. One worker owns all native handles.
 Decode the oldest ready track, combining both only if already ready. Alternate
 equal deadlines. Never wait for a second track to form a batch. During a pause
@@ -111,6 +111,6 @@ replay fixtures and the exported event format independent of the host.
    release cannot prove improved recognition latency. Follow all [Plan](plan.md)
    gates for formal comparisons, including base model, additional open engines
    and explicitly authorized Flux. Record unsupported capabilities as such.
-4. Before Build agree on host, topology, model, runtime version, additional
+4. Before Build confirm the measured topology, model, runtime version, additional
    baselines, queue limits, scoring and uncertainty rules. Validate dictionary
    parity and resource accounting. Keep Benchmark isolated. No Build handoff yet.

@@ -11,3 +11,5 @@ Report BLOCKED if independent review or required evidence is unavailable.
 Reviewers do not edit the implementation or push. Review records alone
 do not trigger recursive review. Keep private recordings and credentials
 out of the project. Paid comparisons require explicit user instruction.
+
+Document substantive experiments in the [engineering journal](docs/journal/README.md), including unsuccessful attempts. Distinguish published claims from measured results. Include reproducible inputs, charts for measured comparisons and limitations. Exclude private material, keys and restricted assets.
