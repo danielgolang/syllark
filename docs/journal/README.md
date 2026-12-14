@@ -1,5 +1,7 @@
 # Syllark engineering journal
 
+[003 · Which delay are we reducing?](003-cpu.md) · 14 December 2026
+
 [002 · Can two tracks keep up with a call?](002-cpu.md) · 14 December 2026
 
 [001 · Can the decoder spell Kafka?](001-models.md) · 14 December 2026
