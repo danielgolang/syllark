@@ -1,6 +1,6 @@
 # Syllark core design
 
-Status: draft, first experiment approved in principle on 14 December 2026
+Status: design proposal after six studies, 14 December 2026. Build pending.
 
 [Plan](plan.md) · [Vocabulary](../../docs/glossary.md) · [Prior research](../../docs/research/conversation.md)
 
@@ -8,9 +8,15 @@ Status: draft, first experiment approved in principle on 14 December 2026
 
 Can a Windows x64 CPU keep up with two real-time files while preserving every
 revision and a responsive call track during interruptions? The owner selected Rust for
-the CLI and session logic, with one in-process sherpa-onnx recognizer, two
-online stream states and a separate comparison runner. No public binary API
-yet. The backend remains replaceable. Compare B on the same model and hardware. No prototype, model download or timing experiment has run. See the [candidate screen](../../docs/journal/001-models.md). Nemotron 3.5 INT8 at 80 ms is proposed pending approval.
+the CLI and session logic, a shared recognizer with two independent streams
+for the first experiment, and sherpa-onnx as the first runtime candidate.
+The comparison runner stays separate. There is no public binary API.
+
+[Model screening](../../docs/journal/001-models.md) led to a
+[Windows trial](../../docs/journal/002-cpu.md) where Nemotron fell behind.
+The measured GigaAM path used a custom Python adapter. We propose changing
+the first Rust adapter accordingly. The owner still needs to confirm this
+change. None of the following interfaces has shipped.
 
 ## Lessons from a different engine
 
@@ -65,52 +71,183 @@ Language choice alone establishes no latency advantage.
 | Go CLI + [Go binding](https://github.com/k2-fsa/sherpa-onnx/blob/master/scripts/go/_internal/sherpa_onnx.go) | Multi-stream decode via cgo. Explicit native cleanup and Windows toolchain packaging. | Prefer if Go integration materially simplifies maintenance and meets the same limits. |
 | C++ CLI + native API | Wrap native resources with RAII. Direct access to native changes at the cost of maintaining lifetime and build rules in C++. | Prefer if wrapper coverage or deployment blocks a required operation. |
 
-Start with a streaming transducer through sherpa-onnx. Direct ONNX Runtime
-integration would move feature extraction, model caches, decoding and reset
-semantics into our adapter. Reconsider only for an unsupported model or a
-measured bottleneck. Replacing the host rewrites the session and CLI. Keep
-replay fixtures and the exported event format independent of the host.
+**Proposed first target.** Reproduce the community GigaAM v4 INT8 export
+pinned in study 002 with ONNX Runtime 1.32.0 on CPU. Start with 160 ms
+context, four intra-op threads, one inter-op thread and spinning disabled
+([thread sweep](../../docs/journal/003-cpu.md)). This costs us feature
+extraction, caches, greedy decoding and flush behavior. Test each against
+the lab path. A native sherpa adapter remains preferable if it reproduces
+the same outputs and timing with less code. No equivalent GigaAM path
+through that binding has been established here.
 
-## Proposed observable contract
+## Proposed Rust workspace
 
-- Replay two mono 16 kHz PCM16 WAV files with explicit start offsets. Feed
-  20 ms frames against one monotonic origin. Track sample offsets separately
-  from wall-clock receipt. Preserve a short last frame. Finishing one track
-  flushes only that stream. Reject incompatible input before starting.
-- The adapter reports raw hypotheses. Session logic owns fragment IDs,
-  versions, stability and boundaries. Emit ordered JSON Lines with session
-  sequence, track, fragment, revision, sample span, event kind and text for
-  transcript events. Sequence orders delivery, sample spans describe overlap.
-  Replace earlier text by ID. Increase revision on every update. Never mutate
-  Final. A later clarification gets a new ID. Track completion follows flush.
-- Start with a repeated common word prefix across distinct decoder updates
-  as a Stable candidate. Log corrections explicitly. Compare a tuned silence
-  baseline with a bounded hold for a changing ending. Mark timeout separately.
-  Freeze update count and hold limit on Development. No semantic classifier
-  required. A track boundary need not imply a complete question.
-- Count buffered audio in milliseconds. Signal pressure before the hard
-  limit. If ingestion cannot continue, mark the affected range and fail the
-  replay explicitly. Never silently slow the reference clock. A failed trial
-  stays in the report. Measure client receipt independently of internal timings.
+One local CLI process. These are source boundaries. Only the evaluator
+runs separately to observe delivery and isolate references.
 
-## Evidence needed before commitment
+~~~text
+two files -> cli/replay -> core/session -> adapter worker
+                               ^               |
+                               +-- observations+
+                               |
+                           cli/writer -> JSON Lines -> eval
+~~~
 
-1. Confirm binding availability, redistribution terms for each artifact,
-   packaging and clean offline startup on Windows. Inspect model tokens and
-   test mixed speech including Kafka, consumer and offset in context. A
-   [small Russian model](https://huggingface.co/alphacep/vosk-model-small-streaming-ru)
-   is a control candidate. Its label cannot establish mixed-language support.
-2. On identical Smoke inputs compare single-ready decoding, opportunistic
-   batching and independent workers with fixed model and total thread budget.
-   At 20 ms per frame, two tracks deliver 100 frames per second. Measure
-   backlog slope, oldest frame age, p95 during overlap, CPU time and peak RAM.
-   Inject one stalled stream, asymmetric EOF and a slow event sink. Check
-   attribution, explicit failure, immutable finals and bounded memory.
-3. Isolate recognition from release policy by replaying identical revisions
-   causally. Compare stable text and confirmed release separately. A faster
-   release cannot prove improved recognition latency. Follow all [Plan](plan.md)
-   gates for formal comparisons, including base model, additional open engines
-   and explicitly authorized Flux. Record unsupported capabilities as such.
-4. Before Build confirm the measured topology, model, runtime version, additional
-   baselines, queue limits, scoring and uncertainty rules. Validate dictionary
-   parity and resource accounting. Keep Benchmark isolated. No Build handoff yet.
+| Proposed location | Owns | Contract |
+| --- | --- | --- |
+| crates/core | Session clock, scheduling, release, revisions and counters | submit(frame), end(track), poll(now), cancel(). Own input on acceptance. Reject wrong offsets, duplicate EOF or data after EOF. |
+| crates/giga | Native model, feature pipeline and two stream caches | Implement the core adapter port. Keep native types private. |
+| crates/cli | File validation, pacing, writer, watchdog and exit status | Validate both files and local model before starting. Send transcript events only on stdout. |
+| crates/eval | Client receipt times, fixture checksums, reference alignment and scoring | Read full events independently of the diagnostics ring. Never pass labels into core. Keep paid connectors out of the replay process. |
+
+Within core, the coordinator alone assigns IDs, mutates fragment state
+and publishes events. One worker takes commands in order. The port exposes
+open(config) returning capabilities, advance(track, samples, first_sample)
+returning zero or more observations, and finish(track) draining residual
+audio once. Each response identifies track, command ID and consumed input
+watermark even on an empty update. The coordinator checks these against
+the sole outstanding command. Reject mismatches and worker errors. Each
+hypothesis is a full raw snapshot since the last sealed boundary, with
+optional token alignment. Report alignment quality explicitly. A packet
+timestamp cannot supply word timing.
+
+For a proposed cut, serialize seal(track, watermark) before the next
+advance on that track. The adapter must drain pending text through that
+consumed position and start a fresh segment without replaying samples.
+Use only internal padding for drain. Never extend the input watermark.
+Check word loss across reset and compare with continuous decoding.
+Failure to provide a safe cut blocks this adapter. EOF uses finish
+instead of another seal and leaves the other stream running.
+
+## Timeline and pressure
+
+Accept mono PCM16 at 16 kHz per track with nonnegative start offsets in
+samples. Validate WAV or losslessly decode the [Smoke FLACs](../../benchmarks/smoke/v1/README.md)
+before replay. Use contiguous half-open sample ranges on the session timeline.
+Release each 320-sample frame at its exclusive end divided by 16,000 from
+one monotonic origin. Preserve a short last frame and all silence. A late
+reader catches up against the original clock. Report lateness independently.
+
+Start with A, one frame per command, no batching. Pick the earliest due
+head and rotate ties. Publish each response immediately. For example, a
+call question pauses while the mic says “yes”. The mic advances on its
+own and may finish first. Its EOF or speech cannot close the call.
+Try batching only when both are already ready and the backend supports it.
+
+Initial limits for fault injection, subject to Development measurements:
+
+- Two queues of 25 pending frames each (500 ms per track, 32,000 bytes
+  total PCM payload excluding the worker's one in-flight frame and caches).
+  A separate coordinator checks every 20 ms, even during native calls.
+  At 200 ms oldest outstanding age from due time, emit Pressure, suspend
+  retries and coalesce unpublished Partial updates only. Restore after
+  both tracks stay under 100 ms for one second. Announce both transitions.
+- On overflow emit Gap with track and rejected interval, record unprocessed
+  ranges including pending input, then fail both tracks. Never evict silently.
+  A two-second unresponsive command fails the trial even without more input.
+- Bound the writer queue to 256 records, each at most 64 KiB serialized.
+  Oversized snapshots, a full queue or a blocked write exceeding two seconds
+  fail the trial. Use an independent error path and nonzero exit. An external
+  supervisor kills a stuck process after five seconds without heartbeat.
+  Missing terminal records or abnormal exit invalidate the run even when
+  no error can be delivered. No in-process crash recovery.
+
+## Transcript protocol v1
+
+Each JSON line carries schema version, session ID, gapless sequence from
+one, monotonic emit_us relative to origin, kind and track when applicable.
+Transcript records add fragment ID (per-track counter from one), revision
+(from one, increment by one), start_sample, end_sample, raw, rendered,
+stable_bytes, reason and correction_of (nullable previous revision).
+Spans cover consumed segment audio including silence. Each record replaces
+the entire fragment. stable_bytes counts a UTF-8 prefix of rendered at a
+word boundary. Initially rendered equals raw. The client keys by session,
+track and fragment. Reject missing revisions or sequence gaps.
+
+- Partial has no stable prefix. Stable has a positive prefix and may carry
+  a changing tail. Remain Stable once promoted until Final. Changing or
+  shrinking the stable prefix requires correction_of and a reason, even
+  during finalization. If no stable prefix survives, retain Stable with
+  zero bytes **only** on an explicit retraction and subsequent revisions
+  until a prefix is promoted again. Never drop the fragment silently.
+- Final freezes all fields after drain, including an empty retraction.
+  A fresh fragment may go directly to Final. Emit Boundary with fragment
+  and cause after each Final. Silence alone creates no transcript.
+  TrackEnded follows successful finish and all applicable boundaries.
+  Completed follows both TrackEnded records. Failed terminates an error
+  path. A successful run requires Completed and clean exit.
+- Example for one call fragment, interleaved with independent mic records:
+  revision 1 Partial “Рас”, 2 Stable “Расскажите как” with “Расскажите”
+  stable, 3 Stable “Расскажите как работает” extending the prefix through
+  “как”, 4 Final “Расскажите как работает”. A completion that changes
+  “как” to “где” must instead cite revision 3. Reject revision 5.
+  This example assumes intermediate unpublished observations satisfying
+  the two-observation rule below, including a separator after “как”.
+
+### Release and optional vocabulary
+
+[Study 004](../../docs/journal/004-release.md) shows why repeating a
+character prefix is insufficient. Start with identical complete words
+across two distinct advances with decoder observations. Require a following
+word separator in both. Keep the last unfinished word provisional.
+Test a per-track energy baseline on 20 ms frames, RMS below −45 dBFS
+for 300 ms. After activity (at least one frame at or above the threshold), hold a changing ending until unchanged for
+200 ms or 600 ms of consecutive quiet, whichever comes first after the
+300 ms minimum. Start the unchanged timer at the latest text change or activity onset if no text arrived. Resume speech cancels the hold. Evaluate in consumed
+sample time and tag timeout separately. Never skip quiet input. These
+are trial settings, not measured latency guarantees.
+
+[Study 006](../../docs/journal/006-vocabulary.md) depended on exact
+digital silence. Disable retries by default. An opt-in experiment can
+use a separate worker with its own model, one outstanding job globally
+and at most two seconds of copied audio. Reject additional work immediately.
+Tag each job with session, track, fragment, source revision, dictionary
+version and sample interval. Accept only a uniquely aligned acoustic
+match on a still-current revision before seal and within 400 ms from
+dispatch. Otherwise record RetryDropped with cause. Apply a valid patch
+to rendered only, preserving raw and explicit correction history. On
+the next raw update invalidate the patch and signal any stable revision.
+Never hold Final for a retry. Disable the experiment if contention
+violates the CPU, memory or tail budgets.
+
+## Measurement and automation
+
+Keep 1,024 recent text-free diagnostic records and cumulative counts.
+Export JSON summaries and CSV time series with queue depth, oldest age,
+stage durations, corrections, gaps, retry outcomes and boundary causes.
+Sample process CPU time per elapsed second divided by logical capacity,
+report whole-run average and maximum one-second window, peak working set
+and cold launch to ready. Record hardware, binaries, model hashes and
+configuration. Include worker costs. Measure the evaluator separately.
+
+1. On every change test malformed audio, EOF, clock jumps in wall time,
+   stalled worker, slow writer, duplicate and reordered records, partial
+   words, stable corrections, stale retries and immutable finals. Verify
+   the complete session from emitted records and compare against a
+   continuous decoder control on the same samples.
+2. Run offline Windows integration on two tracks. Check the original
+   [Smoke transcripts](../../docs/journal/005-smoke.md) before introducing
+   cuts. Compare identical packet deltas before flush, then quantify all
+   differences from flush and resets. Include shifted speech and overlapping
+   turns. Missing outputs remain in denominators. Apply the independent
+   [verification gates](../../workflow/verification.md) after each task.
+3. For each question reconstruct revisions at client receipt, find the
+   first complete rendering unchanged through Final and separately score
+   last word and confirmed boundary. Retain failures and report coverage.
+   Compare A against B at equal total thread budget. Freeze scoring,
+   dictionary access and matching on Development before Benchmark.
+   Use the [plan](plan.md) for repeats and competitive criteria.
+
+## Decisions before Build
+
+The owner should confirm the direct adapter, A without initial batching,
+and experimental limits. Verify offline Windows packaging, native binding,
+asset terms, drain behavior and reference parity before relying on this path.
+Resolve the topology comparison and freeze baseline versions, question
+alignment, uncertainty method and resource accounting before formal trials.
+Use Vosk Small and Whisper Base from study 005 as additional controls,
+keeping offline and streaming conditions separate. Include the unmodified
+base model and only run Flux on explicit instruction. Compare a fixed
+300 ms silence baseline to the bounded hold on identical observations.
+The threshold for switching to B remains the tail and capacity test above.
+No production integration or paid comparison is authorized by this design.
