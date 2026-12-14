@@ -8,7 +8,7 @@ Syllark is an open-source project to build a local streaming speech recognition 
 
 ## Engineering journal
 
-[When is a word safe to release?](docs/journal/004-release.md) · [All entries](docs/journal/README.md)
+[A five-minute test for two speech streams](docs/journal/005-smoke.md) · [All entries](docs/journal/README.md)
 
 ## The tricky part
 
@@ -33,7 +33,7 @@ A fast partial transcript can still change. Keep timestamped revisions so we can
 
 ## First milestone
 
-- [ ] Create a reproducible two-track synthetic conversation with reference text and timing.
+- [x] Publish [Smoke v1](benchmarks/smoke/v1/README.md) with two synthetic tracks, reference text and timing.
 - [ ] Build a real-time replay tool and record transcript revisions from each system.
 - [ ] Publish the comparison with hardware, model settings and enough detail to repeat it.
 
