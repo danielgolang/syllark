@@ -4,7 +4,7 @@
 
 Syllark is an open-source project to build a local streaming speech recognition engine for calls. Its first target is a conversation in Russian with English technical terms, running on Windows.
 
-**Status** · Early planning. No runnable engine or benchmark results yet. The model and runtime are open choices. macOS is a later target.
+**Status** · [Core plan](work/syllark-core/plan.md) ready for Design. See [Contributing](CONTRIBUTING.md). No runnable engine or benchmark results yet. The model and runtime are open choices. macOS is a later target.
 
 ## The tricky part
 
