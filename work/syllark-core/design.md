@@ -1,22 +1,22 @@
 # Syllark core design
 
-Status: design proposal after six studies, 14 December 2026. Build pending.
+Status: initial architecture selected on 14 December 2026. Build pending.
 
 [Plan](plan.md) · [Vocabulary](../../docs/glossary.md) · [Prior research](../../docs/research/conversation.md)
 
-## Decision under review
+## Initial decision
 
 Can a Windows x64 CPU keep up with two real-time files while preserving every
 revision and a responsive call track during interruptions? The owner selected Rust for
 the CLI and session logic, a shared recognizer with two independent streams
-for the first experiment, and sherpa-onnx as the first runtime candidate.
+for the first experiment, and originally considered sherpa-onnx.
 The comparison runner stays separate. There is no public binary API.
 
 [Model screening](../../docs/journal/001-models.md) led to a
 [Windows trial](../../docs/journal/002-cpu.md) where Nemotron fell behind.
-The measured GigaAM path used a custom Python adapter. We propose changing
-the first Rust adapter accordingly. The owner still needs to confirm this
-change. None of the following interfaces has shipped.
+The measured GigaAM path used a custom Python adapter. The owner approved
+direct ONNX Runtime integration for GigaAM as the first Rust adapter,
+arrangement A without initial batching and the experimental limits below. None of the following interfaces has shipped.
 
 ## Lessons from a different engine
 
@@ -67,11 +67,11 @@ Language choice alone establishes no latency advantage.
 
 | Host and runtime | Integration and cost | Decision trigger |
 | --- | --- | --- |
-| Rust CLI + [online binding](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/rust/sherpa-onnx/src/online_asr.rs) | Stream and recognizer cleanup through Drop. Confine native ownership to the worker. Validate MSVC linking and DLL packaging. | First candidate for a standalone embeddable core. |
+| Rust CLI + [online binding](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/rust/sherpa-onnx/src/online_asr.rs) | Stream and recognizer cleanup through Drop. Confine native ownership to the worker. Validate MSVC linking and DLL packaging. | Original candidate, retained as an alternative. |
 | Go CLI + [Go binding](https://github.com/k2-fsa/sherpa-onnx/blob/master/scripts/go/_internal/sherpa_onnx.go) | Multi-stream decode via cgo. Explicit native cleanup and Windows toolchain packaging. | Prefer if Go integration materially simplifies maintenance and meets the same limits. |
 | C++ CLI + native API | Wrap native resources with RAII. Direct access to native changes at the cost of maintaining lifetime and build rules in C++. | Prefer if wrapper coverage or deployment blocks a required operation. |
 
-**Proposed first target.** Reproduce the community GigaAM v4 INT8 export
+**Selected first target.** Reproduce the community GigaAM v4 INT8 export
 pinned in study 002 with ONNX Runtime 1.32.0 on CPU. Start with 160 ms
 context, four intra-op threads, one inter-op thread and spinning disabled
 ([thread sweep](../../docs/journal/003-cpu.md)). This costs us feature
@@ -238,10 +238,9 @@ configuration. Include worker costs. Measure the evaluator separately.
    dictionary access and matching on Development before Benchmark.
    Use the [plan](plan.md) for repeats and competitive criteria.
 
-## Decisions before Build
+## Remaining validation
 
-The owner should confirm the direct adapter, A without initial batching,
-and experimental limits. Verify offline Windows packaging, native binding,
+Verify offline Windows packaging, native binding,
 asset terms, drain behavior and reference parity before relying on this path.
 Resolve the topology comparison and freeze baseline versions, question
 alignment, uncertainty method and resource accounting before formal trials.
@@ -251,3 +250,41 @@ base model and only run Flux on explicit instruction. Compare a fixed
 300 ms silence baseline to the bounded hold on identical observations.
 The threshold for switching to B remains the tail and capacity test above.
 No production integration or paid comparison is authorized by this design.
+
+
+A 300 ms minimum quiet period alone exceeds the 250 ms median confirmed-end
+target when speech activity lasts through the reference endpoint. Compare
+shorter minima on Development and report premature cuts alongside latency.
+Treat the initial limits as test parameters.
+
+## Proposed v0.1.0 delivery sequence
+
+These are draft slices for review. Each row has a visible outcome and a
+counterexample to test. Dependencies refer to completed, independently
+reviewed rows. A dash means no other slice is required. The order below
+is a suggested sequence for one implementer.
+
+| ID | Outcome | Requires | Acceptance probe |
+| --- | --- | --- | --- |
+| 01 | Replay two local tracks from the Rust CLI | — | Reconstruct the Smoke timeline from 15,000 packets per track at real-time pace. Exercise offsets, short tails, bad formats and unequal EOF. Label this transport-only mode explicitly. |
+| 02 | Check the local model on Windows | — | Load pinned artifacts offline and decode a short known utterance through real inference. Verify provenance and licenses. Reject missing or corrupt artifacts without network access. |
+| 03 | Transcribe two continuous streams | 01, 02 | Compare per-track Partial snapshots and sample positions with study 005 before drain. Investigate every difference. Flush each track once and verify no lost or repeated ending. |
+| 04 | Publish stable prefixes and immutable finals | 03 | Reconstruct a monologue and a mid-word revision from JSON Lines. Check explicit corrections, retractions, sequence gaps and refusal of post-Final changes. |
+| 05 | Close turns independently | 04 | Compare fixed and bounded silence policies across interruptions. A mic acknowledgment cannot seal the call. Verify reset against continuous decoding and account for every sample. |
+| 06 | Make overload observable | 03 | Stall a worker and a writer separately. Check pressure, recovery, rejected ranges, watchdog termination and failed trial retention. Recheck with Stable events once 04 lands. |
+| 07 | Export local diagnostics | 06 | Reconcile JSON and CSV against captured events and independent process samples. Check CPU, RAM, queues, revisions, gaps, startup and bounded text-free history. |
+| 08 | Score a replay from the client | 05 | Validate last word, stable text and boundary times on hand-scored traces. Include omitted questions, early cuts, merges, corrections, per-track WER, exact terms and per-scenario counts. |
+| 09 | Prepare Development and isolate Benchmark | — | Verify 60 minutes and five hours respectively, separate scripts and voices, provenance, annotations, hashes and scenario coverage. Keep held-out content inaccessible to tuning. |
+| 10 | Compare local recognizers | 08 | Feed matched audio to the base model and open controls. Check client clocks, attribution and failure accounting. Report offline models separately. Validate adapters on Smoke only here. |
+| 11 | Exercise the optional Flux runner offline | 08 | Use recorded-format synthetic protocol fixtures for two mono connections. Verify missing opt-in prevents connections and missing responses remain visible. Mark simulated timings ineligible for model comparisons. |
+| 12 | Select settings on Development | 07, 08, 09, 10, 11 | Compare shared and independent workers under equal budgets, test shorter waits, document regressions and freeze scoring, uncertainty by dialogue, controls and configuration before opening Benchmark. |
+| 13 | Publish an experimental evaluation | 12 | Verify the frozen candidate against the plan, publish scenario counts, resource history, repeat statistics, limitations and failures. Require explicit permission before any paid run. With no Flux evidence leave the competitive result open. |
+
+Apply [verification](../../workflow/verification.md) to each row, including
+the independent replay when applicable. Collect timing, memory and network
+evidence externally from the first executable, even before 07. Proposed
+feature groups are replay (01), recognition (02–03), transcript lifecycle
+(04–05), operational diagnostics (06–07), evaluation (08–12) and release
+(13). Run the four-hour gate at each applicable feature completion and
+before release. Recheck cross-feature interactions on the combined tree.
+Keep experimental vocabulary retries disabled and outside this critical path.
