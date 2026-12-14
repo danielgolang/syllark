@@ -8,7 +8,7 @@ Syllark is an open-source project to build a local streaming speech recognition 
 
 ## Engineering journal
 
-[A five-minute test for two speech streams](docs/journal/005-smoke.md) · [All entries](docs/journal/README.md)
+[Can a dictionary recover missing words?](docs/journal/006-vocabulary.md) · [All entries](docs/journal/README.md)
 
 ## The tricky part
 

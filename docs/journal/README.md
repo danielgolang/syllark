@@ -1,5 +1,7 @@
 # Syllark engineering journal
 
+[006 · Can a dictionary recover missing words?](006-vocabulary.md) · 14 December 2026
+
 [005 · A five-minute test for two speech streams](005-smoke.md) · 14 December 2026
 
 [004 · When is a word safe to release?](004-release.md) · 14 December 2026
