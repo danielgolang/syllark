@@ -4,7 +4,35 @@
 
 Syllark is an open-source project to build a local streaming speech recognition engine for calls. Its first target is a conversation in Russian with English technical terms, running on Windows.
 
-**Status** · [Design](work/syllark-core/design.md) in progress against the [core plan](work/syllark-core/plan.md). See [Contributing](CONTRIBUTING.md). Preliminary CPU measurements are available. No runnable Syllark engine yet. macOS is a later target.
+**Status** · The first [core plan](work/syllark-core/plan.md) milestone in progress is transport-only replay. Speech recognition comes later. See the [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+
+## Replay two tracks
+
+Use Rust 2024 edition tooling (tested with Rust 1.100.1). From the repository
+root, prepare two local WAVs using a lossless decoder such as the example
+below. The CLI itself has no external dependencies.
+
+~~~text
+ffmpeg -i benchmarks/smoke/v1/call.flac -c:a pcm_s16le call.wav
+ffmpeg -i benchmarks/smoke/v1/mic.flac -c:a pcm_s16le mic.wav
+cargo test --locked --offline
+cargo run --locked --offline --release -- replay call.wav mic.wav > events.jsonl
+~~~
+
+Use a shell that redirects stdout as UTF-8. Both files must be nonempty
+RIFF/WAVE with a standard 16-byte PCM format chunk and one mono PCM16
+data chunk at 16 kHz. Optional trailing arguments give call and mic start
+offsets in samples, for example `0 1600` delays the mic by 100 ms.
+
+The CLI feeds packets to a checksum sink in real time. It does not play
+sound or produce transcripts. JSON Lines in transport mode identify each
+session and sequence. Packet records carry track (0 call, 1 mic), inclusive
+start and exclusive end samples, scheduled nanoseconds and FNV-1a 32-bit
+checksum of the little-endian PCM bytes. Compare emit_us against due_ns
+from the same monotonic origin, allowing microsecond truncation. Output
+can block on the reader. Later packets keep their original deadlines.
+Require one TrackEnded per input, Completed and zero exit status. Discard
+incomplete runs. Smoke yields 15,000 packets per track in five minutes.
 
 ## Engineering journal
 

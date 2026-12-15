@@ -1,7 +1,7 @@
 # Contributing to Syllark
 
-Start with the [core plan](work/syllark-core/plan.md). The project is in
-Design preparation. No executable or benchmark commands are available yet.
+Start with the [core plan](work/syllark-core/plan.md). See the
+[replay instructions](README.md) for the first transport-only CLI and tests.
 
 Describe the behavior under test, how to reproduce it and which measurements
 could disprove the change. Include failures and configuration details.

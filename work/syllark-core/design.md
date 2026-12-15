@@ -1,6 +1,6 @@
 # Syllark core design
 
-Status: initial architecture selected on 14 December 2026. Build pending.
+Status: initial architecture selected on 14 December 2026. Transport replay in development.
 
 [Plan](plan.md) · [Vocabulary](../../docs/glossary.md) · [Prior research](../../docs/research/conversation.md)
 
@@ -16,7 +16,7 @@ The comparison runner stays separate. There is no public binary API.
 [Windows trial](../../docs/journal/002-cpu.md) where Nemotron fell behind.
 The measured GigaAM path used a custom Python adapter. The owner approved
 direct ONNX Runtime integration for GigaAM as the first Rust adapter,
-arrangement A without initial batching and the experimental limits below. None of the following interfaces has shipped.
+arrangement A without initial batching and the experimental limits below. The first CLI slice covers packet transport only.
 
 ## Lessons from a different engine
 
@@ -257,9 +257,9 @@ target when speech activity lasts through the reference endpoint. Compare
 shorter minima on Development and report premature cuts alongside latency.
 Treat the initial limits as test parameters.
 
-## Proposed v0.1.0 delivery sequence
+## v0.1.0 delivery sequence
 
-These are draft slices for review. Each row has a visible outcome and a
+The owner accepted this breakdown. Each row has a visible outcome and a
 counterexample to test. Dependencies refer to completed, independently
 reviewed rows. A dash means no other slice is required. The order below
 is a suggested sequence for one implementer.
@@ -282,7 +282,7 @@ is a suggested sequence for one implementer.
 
 Apply [verification](../../workflow/verification.md) to each row, including
 the independent replay when applicable. Collect timing, memory and network
-evidence externally from the first executable, even before 07. Proposed
+evidence externally from the first executable, even before 07. Agreed
 feature groups are replay (01), recognition (02–03), transcript lifecycle
 (04–05), operational diagnostics (06–07), evaluation (08–12) and release
 (13). Run the four-hour gate at each applicable feature completion and

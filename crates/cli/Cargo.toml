@@ -1,0 +1,8 @@
+[package]
+name = "syllark"
+version = "0.1.0-dev"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+syllark-core = { path = "../core" }
