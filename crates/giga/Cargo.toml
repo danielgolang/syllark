@@ -1,0 +1,10 @@
+[package]
+name = "syllark-giga"
+version = "0.1.0-dev"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+rustfft = "6.4"
+sha2 = "0.10"

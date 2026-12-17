@@ -4,13 +4,50 @@
 
 Syllark is an open-source project to build a local streaming speech recognition engine for calls. Its first target is a conversation in Russian with English technical terms, running on Windows.
 
-**Status** · The first [core plan](work/syllark-core/plan.md) milestone in progress is transport-only replay. Speech recognition comes later. See the [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+**Status** · The [core plan](work/syllark-core/plan.md) now has two separate probes for transport and single-track transcription. See the [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+
+## Recognize one file on Windows x64
+
+This experimental CPU command emits one UTF-8 line at EOF. Use trusted
+local files in a directory under your control. No microphone or API key
+is required. The CLI verifies file sizes and SHA-256 values before inference.
+See the [adapter](crates/giga/src/lib.rs) for the exact pins.
+
+1. Extract `gigaam-v4-rnnt-stream-int8.tar` from the
+   [community INT8 export](https://huggingface.co/Tdhdcd/gigaam-v4-rnnt-stream-int8-onnx/tree/8bfa195d60dac36259ad86d1a5ac0e2d9e1a0bad)
+   into a local model directory. Archive SHA-256 is
+   `819f8f3bf414c6316543119b3658c8d30d5eac038205f961d08c19518ade13a5`.
+   Both the export and [base model](https://huggingface.co/ai-sage/GigaAM-v4)
+   are labeled MIT.
+2. Use the CPU onnxruntime.dll from the
+   [ONNX Runtime 1.32.0](https://pypi.org/project/onnxruntime/1.32.0/#files)
+   cp312-cp312-win_amd64 wheel, under onnxruntime/capi.
+   Keep the [MIT license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
+   and third-party notices. No weights or runtime binaries are bundled.
+3. Cache build dependencies once. For the native test set SYLLARK_MODEL,
+   SYLLARK_DLL and SYLLARK_SHORT to absolute paths for the model directory,
+   DLL and six-second Smoke clip respectively. Use the following PowerShell
+   commands with the first two variables already set.
+
+~~~powershell
+cargo fetch --locked
+ffmpeg -i benchmarks/smoke/v1/call.flac -t 6 -c:a pcm_s16le short.wav
+$env:SYLLARK_SHORT = (Resolve-Path short.wav).Path
+cargo test --release --workspace --locked --offline --all-features
+cargo run --release --locked --offline -- recognize "$env:SYLLARK_MODEL" "$env:SYLLARK_DLL" short.wav
+~~~
+
+Append `--paced` to feed the decoder on the audio clock after initialization.
+The probe uses a 20 ms Hann window, 10 ms hop, 64 log Mel bands, 160 ms
+chunks and greedy RNN-T decoding. Five extra chunks of zeros approximate
+end draining. Word timing and lossless boundary handling remain unverified.
+The model-free test suite below excludes the native test.
 
 ## Replay two tracks
 
 Use Rust 2024 edition tooling (tested with Rust 1.100.1). From the repository
 root, prepare two local WAVs using a lossless decoder such as the example
-below. The CLI itself has no external dependencies.
+below. Run `cargo fetch --locked` once to cache build dependencies. Replay needs no model or runtime DLL.
 
 ~~~text
 ffmpeg -i benchmarks/smoke/v1/call.flac -c:a pcm_s16le call.wav

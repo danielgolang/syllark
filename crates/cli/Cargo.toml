@@ -6,3 +6,6 @@ license = "MIT"
 
 [dependencies]
 syllark-core = { path = "../core" }
+syllark-giga = { path = "../giga" }
+[features]
+native-tests = []

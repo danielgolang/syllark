@@ -63,9 +63,19 @@ fn run() -> Result<()> {
         .skip(1)
         .map(|x| x.into_string().map_err(|_| "invalid Unicode"))
         .collect::<std::result::Result<_, _>>()?;
+    if matches!(args.len(), 4 | 5)
+        && args[0] == "recognize"
+        && (args.len() == 4 || args[4] == "--paced")
+    {
+        let (mut wav, len) = wav(&args[3])?;
+        let mut model = syllark_giga::Recognizer::load(args[1].as_ref(), args[2].as_ref())?;
+        let text = model.decode(&mut wav, len, args.len() == 5)?;
+        writeln!(io::stdout().lock(), "{text}")?;
+        return Ok(());
+    }
     if !matches!(args.len(), 3 | 5) || args[0] != "replay" {
         return Err(
-            "usage: syllark replay CALL.wav MIC.wav [CALL_OFFSET_SAMPLES MIC_OFFSET_SAMPLES]"
+            "usage: syllark recognize MODEL_DIR DLL INPUT.wav [--paced]\n       syllark replay CALL.wav MIC.wav [CALL_OFFSET_SAMPLES MIC_OFFSET_SAMPLES]"
                 .into(),
         );
     }
@@ -124,7 +134,7 @@ fn run() -> Result<()> {
 
 fn main() -> std::process::ExitCode {
     if let Err(e) = run() {
-        eprintln!("syllark replay failed: {e}");
+        eprintln!("syllark failed: {e}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
