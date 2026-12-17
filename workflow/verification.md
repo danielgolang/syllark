@@ -1,10 +1,13 @@
 # Verification
 
 Every task requires independent review. Run all applicable checks after
-each task, including a continuous **15-minute** replay. At feature completion
-and before every release require a continuous **four-hour** replay. A longer
+each task, including a continuous **15-minute** replay. For early development, the owner
+set the feature gate to **one continuous hour** on 17 December 2026,
+starting with task 03. Increase this duration when the owner revisits it.
+Keep the **four-hour** replay before release and the long-term endurance
+target in the [plan](../work/syllark-core/plan.md). A longer
 run covers the short gate on the identical candidate with the same checks.
-Record elapsed time, input, environment and resource history. Restart the
+Use a full one-hour input for new early feature runs. Record elapsed time, input, environment and resource history. Restart the
 run after a crash or revision change. Do not extrapolate a shorter run.
 
 - Test functional requirements, negative inputs and boundary cases.

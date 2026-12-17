@@ -285,6 +285,6 @@ the independent replay when applicable. Collect timing, memory and network
 evidence externally from the first executable, even before 07. Agreed
 feature groups are replay (01), recognition (02–03), transcript lifecycle
 (04–05), operational diagnostics (06–07), evaluation (08–12) and release
-(13). Run the four-hour gate at each applicable feature completion and
-before release. Recheck cross-feature interactions on the combined tree.
+(13). Run the one-hour gate at early feature completion and the four-hour
+gate before release. Recheck cross-feature interactions on the combined tree.
 Keep experimental vocabulary retries disabled and outside this critical path.
