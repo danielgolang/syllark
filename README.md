@@ -4,7 +4,33 @@
 
 Syllark is an open-source project to build a local streaming speech recognition engine for calls. Its first target is a conversation in Russian with English technical terms, running on Windows.
 
-**Status** · The [core plan](work/syllark-core/plan.md) now has two separate probes for transport and single-track transcription. See the [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+**Status** · Two-track CPU streaming with provisional text. See the [core plan](work/syllark-core/plan.md), [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+
+## Stream two local files on Windows x64
+
+Prepare the pinned model and DLL as described below, and convert the two
+Smoke files to WAV using the replay instructions. In PowerShell run
+
+~~~powershell
+cargo run --release --locked --offline -- stream "$env:SYLLARK_MODEL" "$env:SYLLARK_DLL" call.wav mic.wav
+~~~
+
+Optional trailing offsets use the same sample clock as replay. One shared
+model advances two independent decoder states in deadline order. Started
+marks the replay origin after loading. Packet marks input submission.
+Partial replaces the snapshot for a (session, track, fragment) key. Require
+consecutive seq globally and consecutive revision per key, both from one.
+Concatenate latest raw snapshots in fragment order without adding spaces.
+The next update after 1,024 UTF-8 bytes starts a new fragment when the
+sample position advances. This bounds repeated text without resetting
+inference or inferring speaker turns.
+
+A Partial end_sample is the input watermark, including any buffered context.
+Internal zero padding cannot advance it. The drain reason identifies text
+added at EOF. Require TrackEnded on each track, Completed and clean exit.
+Stable and Final are future work. The CLI writes synchronously, so a slow
+reader or one track draining can delay both tracks. Packet lateness and
+client receipt of Partial measure different stages.
 
 ## Recognize one file on Windows x64
 

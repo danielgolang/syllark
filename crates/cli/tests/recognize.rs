@@ -34,3 +34,62 @@ fn offline_smoke_and_corruption() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn independent_eof_and_live_partials() {
+    let model = env::var("SYLLARK_MODEL").unwrap();
+    let dll = env::var("SYLLARK_DLL").unwrap();
+    let wav = env::var("SYLLARK_SHORT").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_syllark"))
+        .args(["stream", &model, &dll, &wav, &wav, "0", "48000"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut ended = [false; 2];
+    let mut last = [String::new(), String::new()];
+    let mut rev = [0; 2];
+    let mut completed = false;
+    let mut after_first = false;
+    for (i, line) in std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .enumerate()
+    {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(!completed);
+        assert_eq!(v["seq"], i + 1);
+        if i == 0 {
+            assert_eq!(v["kind"], "Started");
+            continue;
+        }
+        if v["kind"] == "Completed" {
+            completed = true;
+            continue;
+        }
+        let t = v["track"].as_u64().unwrap() as usize;
+        assert!(!ended[t]);
+        match v["kind"].as_str().unwrap() {
+            "Partial" => {
+                after_first |= ended[0] && t == 1;
+                rev[t] += 1;
+                assert_eq!(v["fragment"], 1);
+                assert_eq!(v["revision"], rev[t]);
+                assert_eq!(v["start_sample"], t * 48000);
+                let raw = v["raw"].as_str().unwrap();
+                assert!(raw.len() > last[t].len() && raw.starts_with(&last[t]));
+                last[t] = raw.to_owned();
+            }
+            "TrackEnded" => ended[t] = true,
+            "Packet" => {}
+            _ => panic!("unexpected event"),
+        }
+    }
+    assert!(completed && after_first && ended == [true; 2]);
+    for text in last {
+        assert_eq!(text, "Расскажите, чем вы занимались на последнем проекте?");
+    }
+}

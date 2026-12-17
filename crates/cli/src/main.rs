@@ -73,21 +73,32 @@ fn run() -> Result<()> {
         writeln!(io::stdout().lock(), "{text}")?;
         return Ok(());
     }
-    if !matches!(args.len(), 3 | 5) || args[0] != "replay" {
-        return Err(
-            "usage: syllark recognize MODEL_DIR DLL INPUT.wav [--paced]\n       syllark replay CALL.wav MIC.wav [CALL_OFFSET_SAMPLES MIC_OFFSET_SAMPLES]"
-                .into(),
-        );
-    }
-    let offsets = if args.len() == 5 {
-        [args[3].parse()?, args[4].parse()?]
+    let streaming = args.first().is_some_and(|s| s == "stream");
+    let audio = if streaming && matches!(args.len(), 5 | 7) {
+        &args[3..]
+    } else if matches!(args.len(), 3 | 5) && args[0] == "replay" {
+        &args[1..]
+    } else {
+        return Err("usage: syllark stream MODEL_DIR DLL CALL.wav MIC.wav [CALL_OFFSET_SAMPLES MIC_OFFSET_SAMPLES]\n       syllark recognize MODEL_DIR DLL INPUT.wav [--paced]\n       syllark replay CALL.wav MIC.wav [CALL_OFFSET_SAMPLES MIC_OFFSET_SAMPLES]".into());
+    };
+    let offsets = if audio.len() == 4 {
+        [audio[2].parse()?, audio[3].parse()?]
     } else {
         [0; 2]
     };
-    let (call, n) = wav(&args[1])?;
-    let (mic, m) = wav(&args[2])?;
+    let (call, n) = wav(&audio[0])?;
+    let (mic, m) = wav(&audio[1])?;
     let mut inputs = [call, mic];
     let timeline = Timeline::new(offsets, [n, m])?;
+    let mut decoder = if streaming {
+        let mut model = syllark_giga::Recognizer::load(args[1].as_ref(), args[2].as_ref())?;
+        let streams = [Some(model.stream()?), Some(model.stream()?)];
+        Some((model, streams))
+    } else {
+        None
+    };
+    let mut transcripts = offsets.map(syllark_core::Transcript::new);
+    let mode = if streaming { "stream" } else { "transport" };
     let mut out = io::stdout().lock();
     let session = format!(
         "{}-{}",
@@ -97,14 +108,20 @@ fn run() -> Result<()> {
     let mut seq = 0_u64;
     let origin = Instant::now();
     let mut emit = |kind: &str, fields: &str| -> io::Result<()> {
+        if fields.len() > 65000 {
+            return Err(io::Error::other("event too large"));
+        }
         seq += 1;
         let us = origin.elapsed().as_micros();
         writeln!(
             out,
-            r#"{{"schema":1,"session":"{session}","mode":"transport","seq":{seq},"emit_us":{us},"kind":"{kind}"{fields}}}"#
+            r#"{{"schema":1,"session":"{session}","mode":"{mode}","seq":{seq},"emit_us":{us},"kind":"{kind}"{fields}}}"#
         )?;
         out.flush()
     };
+    if streaming {
+        emit("Started", "")?;
+    }
     let mut buf = [0; FRAME as usize * 2];
     for p in timeline {
         let samples = &mut buf[..(p.end - p.start) as usize * 2];
@@ -124,6 +141,31 @@ fn run() -> Result<()> {
             std::thread::sleep(left);
         }
         emit("Packet", &fields)?;
+
+        if let Some((model, streams)) = &mut decoder {
+            let slot = &mut streams[p.track];
+            let t = &mut transcripts[p.track];
+            let mut publish = |delta: String, reason: &str| -> Result<()> {
+                if t.append(p.end, &delta) {
+                    let raw = serde_json::to_string(&t.raw)?;
+                    emit(
+                        "Partial",
+                        &format!(
+                            r#","track":{},"fragment":{},"revision":{},"start_sample":{},"end_sample":{},"raw":{raw},"rendered":{raw},"stable_bytes":0,"reason":"{reason}","correction_of":null"#,
+                            p.track, t.fragment, t.revision, t.start, t.end
+                        ),
+                    )?;
+                }
+                Ok(())
+            };
+            publish(
+                model.advance(slot.as_mut().ok_or("already ended")?, samples)?,
+                "advance",
+            )?;
+            if p.last {
+                publish(model.finish(slot.take().ok_or("duplicate EOF")?)?, "drain")?;
+            }
+        }
         if p.last {
             emit("TrackEnded", &format!(r#","track":{}"#, p.track))?;
         }

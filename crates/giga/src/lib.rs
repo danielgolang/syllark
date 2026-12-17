@@ -1,4 +1,4 @@
-//! Offline single-track probe for the pinned GigaAM v4 streaming export.
+//! Shared CPU inference for the pinned GigaAM v4 streaming export.
 use ort::{
     session::{Session, SessionInputValue},
     value::{DynValue, Tensor},
@@ -128,76 +128,147 @@ impl Recognizer {
         Ok(y[0].try_extract_tensor::<f32>()?.1.to_vec())
     }
 
-    pub fn decode(&mut self, pcm: &mut impl Read, samples: u64, paced: bool) -> Result<String> {
-        let mut f = zeros(&self.front, 2)?;
-        let mut s = zeros(&self.step, 3)?;
+    pub fn stream(&mut self) -> Result<Stream> {
         let mut h = vec![];
         for _ in 0..2 {
             h.push(Tensor::from_array(([1, 1, 320], vec![0f32; 320]))?.into_dyn());
         }
-        const BLANK: usize = 1024;
-        let mut pred = self.predict(BLANK, &mut h)?;
-        let mut text = String::new();
-        let mut features = Features::new();
-        let mut audio = [0.; 2720];
-        let mut consumed = 0;
-        let mut overlap = 0;
-        let start = std::time::Instant::now();
-        // Include the 10 ms overlap and five extra chunks of decoder context at EOF.
-        for _ in 0..samples.div_ceil(2560) + 5 {
-            let n = (samples - consumed).min(2720 - overlap) as usize;
-            let mut bytes = [0u8; 5440];
-            pcm.read_exact(&mut bytes[..2 * n])?;
-            for (x, b) in audio[overlap as usize..]
-                .iter_mut()
-                .zip(bytes.as_chunks::<2>().0)
-            {
-                *x = i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.;
+        Ok(Stream {
+            pred: self.predict(BLANK, &mut h)?,
+            f: zeros(&self.front, 2)?,
+            s: zeros(&self.step, 3)?,
+            h,
+            features: Features::new(),
+            audio: [0.; 2720],
+            filled: 0,
+            started: false,
+            spaces: String::new(),
+        })
+    }
+
+    fn chunk(&mut self, st: &mut Stream, text: &mut String) -> Result<()> {
+        let mel = st.features.compute(&st.audio);
+        st.audio.copy_within(2560.., 0);
+        st.filled = 160;
+        let mut input = run(
+            &mut self.front,
+            vec![
+                Tensor::from_array(([1, 64, 16], mel))?.into_dyn(),
+                scalar(16)?,
+            ],
+            &mut st.f,
+            2,
+        )?;
+        input.push(scalar(4)?);
+        let encoded = run(&mut self.step, input, &mut st.s, 2)?;
+        let (shape, x) = encoded[0].try_extract_tensor::<f32>()?;
+        let frames = shape[2] as usize;
+        let valid = encoded[1].try_extract_tensor::<i64>()?.1[0] as usize;
+        for i in 0..valid {
+            let slice: Vec<_> = x.chunks_exact(frames).map(|row| row[i]).collect();
+            for _ in 0..10 {
+                let scores = self.joint.run(ort::inputs![
+                    Tensor::from_array(([1, 768, 1], slice.clone()))?,
+                    Tensor::from_array(([1, 320, 1], st.pred.clone()))?
+                ])?;
+                let logits = scores[0].try_extract_tensor::<f32>()?.1;
+                let token = (1..logits.len())
+                    .fold(0, |best, j| if logits[j] > logits[best] { j } else { best });
+                drop(scores);
+                if token == BLANK {
+                    break;
+                }
+                text.push_str(&self.pieces[token]);
+                st.pred = self.predict(token, &mut st.h)?;
             }
-            consumed += n as u64;
-            if paced && n > 0 {
+        }
+
+        Ok(())
+    }
+
+    /// Returns the newly decoded suffix, preserving spaces across chunk boundaries.
+    pub fn advance(&mut self, st: &mut Stream, pcm: &[u8]) -> Result<String> {
+        let (samples, tail) = pcm.as_chunks::<2>();
+        if !tail.is_empty() {
+            return Err("incomplete PCM16 sample".into());
+        }
+        let mut delta = String::new();
+        for &b in samples {
+            st.audio[st.filled] = i16::from_le_bytes(b) as f64 / 32768.;
+            st.filled += 1;
+            if st.filled == 2720 {
+                self.chunk(st, &mut delta)?;
+            }
+        }
+        Ok(st.render(delta))
+    }
+
+    /// Consume ownership so a second drain or a subsequent advance is impossible.
+    pub fn finish(&mut self, mut st: Stream) -> Result<String> {
+        let mut delta = String::new();
+        // Each processed block removed exactly 2560 samples. Preserve the probe's
+        // ceil(total / 2560) + 5 block count including the last overlap.
+        for _ in 0..st.filled.div_ceil(2560) + 5 {
+            st.audio[st.filled..].fill(0.);
+            self.chunk(&mut st, &mut delta)?;
+        }
+        Ok(st.render(delta))
+    }
+
+    pub fn decode(&mut self, pcm: &mut impl Read, samples: u64, paced: bool) -> Result<String> {
+        let mut st = self.stream()?;
+        let mut text = String::new();
+        let mut consumed = 0;
+        let start = std::time::Instant::now();
+        let mut bytes = [0u8; 5440];
+        while consumed < samples {
+            let n = (samples - consumed).min((2720 - st.filled) as u64);
+            let buf = &mut bytes[..2 * n as usize];
+            pcm.read_exact(buf)?;
+            consumed += n;
+            if paced {
                 std::thread::sleep(
                     std::time::Duration::from_nanos(consumed * 62500)
                         .saturating_sub(start.elapsed()),
                 );
             }
-            let mel = features.compute(&audio);
-            audio.copy_within(2560.., 0);
-            overlap = 160;
-            let mut input = run(
-                &mut self.front,
-                vec![
-                    Tensor::from_array(([1, 64, 16], mel))?.into_dyn(),
-                    scalar(16)?,
-                ],
-                &mut f,
-                2,
-            )?;
-            input.push(scalar(4)?);
-            let encoded = run(&mut self.step, input, &mut s, 2)?;
-            let (shape, x) = encoded[0].try_extract_tensor::<f32>()?;
-            let frames = shape[2] as usize;
-            let valid = encoded[1].try_extract_tensor::<i64>()?.1[0] as usize;
-            for i in 0..valid {
-                let slice: Vec<_> = x.chunks_exact(frames).map(|row| row[i]).collect();
-                for _ in 0..10 {
-                    let scores = self.joint.run(ort::inputs![
-                        Tensor::from_array(([1, 768, 1], slice.clone()))?,
-                        Tensor::from_array(([1, 320, 1], pred.clone()))?
-                    ])?;
-                    let logits = scores[0].try_extract_tensor::<f32>()?.1;
-                    let token = (1..logits.len())
-                        .fold(0, |best, j| if logits[j] > logits[best] { j } else { best });
-                    drop(scores);
-                    if token == BLANK {
-                        break;
-                    }
-                    text.push_str(&self.pieces[token]);
-                    pred = self.predict(token, &mut h)?;
+            text.push_str(&self.advance(&mut st, buf)?);
+        }
+        text.push_str(&self.finish(st)?);
+        Ok(text)
+    }
+}
+const BLANK: usize = 1024;
+pub struct Stream {
+    f: Vec<DynValue>,
+    s: Vec<DynValue>,
+    h: Vec<DynValue>,
+    pred: Vec<f32>,
+    features: Features,
+    audio: [f64; 2720],
+    filled: usize,
+    started: bool,
+    spaces: String,
+}
+impl Stream {
+    fn render(&mut self, delta: String) -> String {
+        if delta.is_empty() {
+            return delta;
+        }
+        let mut out = String::new();
+        for ch in delta.replace('▁', " ").chars() {
+            if ch.is_whitespace() {
+                if self.started {
+                    self.spaces.push(ch);
                 }
+            } else {
+                out.push_str(&self.spaces);
+                self.spaces.clear();
+                out.push(ch);
+                self.started = true;
             }
         }
-        Ok(text.replace('▁', " ").trim().to_owned())
+        out
     }
 }
 

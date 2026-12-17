@@ -71,6 +71,42 @@ impl Iterator for Timeline {
     }
 }
 
+/// Snapshot state for one track. Rotate only between observations.
+/// The decoder remains continuous across these storage boundaries.
+pub struct Transcript {
+    pub fragment: u64,
+    pub revision: u64,
+    pub start: u64,
+    pub end: u64,
+    pub raw: String,
+}
+impl Transcript {
+    pub fn new(offset: u64) -> Self {
+        Self {
+            fragment: 1,
+            revision: 0,
+            start: offset,
+            end: offset,
+            raw: String::new(),
+        }
+    }
+    pub fn append(&mut self, end: u64, delta: &str) -> bool {
+        if delta.is_empty() {
+            return false;
+        }
+        if self.raw.len() >= 1024 && end > self.end {
+            self.fragment += 1;
+            self.revision = 0;
+            self.start = self.end;
+            self.raw.clear();
+        }
+        self.raw.push_str(delta);
+        self.end = end;
+        self.revision += 1;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,4 +131,16 @@ mod tests {
             assert!(Timeline::new([offset, 0], [len, 1]).is_err());
         }
     }
+}
+
+#[test]
+fn rollover_keeps_drain_on_same_watermark() {
+    let mut t = Transcript::new(10);
+    assert!(!t.append(12, ""));
+    t.append(50, &"я".repeat(512));
+    t.append(50, "!");
+    assert_eq!((t.fragment, t.revision, t.start), (1, 2, 10));
+    t.append(80, " test");
+    assert_eq!((t.fragment, t.revision, t.start, t.end), (2, 1, 50, 80));
+    assert_eq!(t.raw, " test");
 }
