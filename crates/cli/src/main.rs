@@ -145,25 +145,43 @@ fn run() -> Result<()> {
         if let Some((model, streams)) = &mut decoder {
             let slot = &mut streams[p.track];
             let t = &mut transcripts[p.track];
-            let mut publish = |delta: String, reason: &str| -> Result<()> {
-                if t.append(p.end, &delta) {
-                    let raw = serde_json::to_string(&t.raw)?;
+
+            let mut publish = |v: syllark_core::Snapshot| -> Result<()> {
+                use syllark_core::Stage;
+                let kind = match v.stage {
+                    Stage::Partial => "Partial",
+                    Stage::Stable => "Stable",
+                    Stage::Final => "Final",
+                };
+                let raw = serde_json::to_string(&v.raw)?;
+                let correction = serde_json::to_string(&v.correction_of)?;
+                emit(
+                    kind,
+                    &format!(
+                        r#","track":{},"fragment":{},"revision":{},"start_sample":{},"end_sample":{},"raw":{raw},"rendered":{raw},"stable_bytes":{},"reason":"{}","correction_of":{correction}"#,
+                        p.track, v.fragment, v.revision, v.start, v.end, v.stable_bytes, v.reason
+                    ),
+                )?;
+                if v.stage == Stage::Final {
                     emit(
-                        "Partial",
+                        "Boundary",
                         &format!(
-                            r#","track":{},"fragment":{},"revision":{},"start_sample":{},"end_sample":{},"raw":{raw},"rendered":{raw},"stable_bytes":0,"reason":"{reason}","correction_of":null"#,
-                            p.track, t.fragment, t.revision, t.start, t.end
+                            r#","track":{},"fragment":{},"end_sample":{},"cause":"{}""#,
+                            p.track, v.fragment, v.end, v.reason
                         ),
                     )?;
                 }
                 Ok(())
             };
-            publish(
-                model.advance(slot.as_mut().ok_or("already ended")?, samples)?,
-                "advance",
-            )?;
+            let delta = model.advance(slot.as_mut().ok_or("already ended")?, samples)?;
+            for v in t.append(p.end, &delta)? {
+                publish(v)?;
+            }
             if p.last {
-                publish(model.finish(slot.take().ok_or("duplicate EOF")?)?, "drain")?;
+                let suffix = model.finish(slot.take().ok_or("duplicate EOF")?)?;
+                if let Some(v) = t.drain(p.end, &suffix)? {
+                    publish(v)?;
+                }
             }
         }
         if p.last {

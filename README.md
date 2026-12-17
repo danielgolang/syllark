@@ -4,7 +4,7 @@
 
 Syllark is an open-source project to build a local streaming speech recognition engine for calls. Its first target is a conversation in Russian with English technical terms, running on Windows.
 
-**Status** · Two-track CPU streaming with provisional text. See the [core plan](work/syllark-core/plan.md), [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
+**Status** · Two-track CPU streaming with versioned transcripts. See the [core plan](work/syllark-core/plan.md), [design](work/syllark-core/design.md) and [contributing guide](CONTRIBUTING.md).
 
 ## Stream two local files on Windows x64
 
@@ -18,19 +18,28 @@ cargo run --release --locked --offline -- stream "$env:SYLLARK_MODEL" "$env:SYLL
 Optional trailing offsets use the same sample clock as replay. One shared
 model advances two independent decoder states in deadline order. Started
 marks the replay origin after loading. Packet marks input submission.
-Partial replaces the snapshot for a (session, track, fragment) key. Require
-consecutive seq globally and consecutive revision per key, both from one.
-Concatenate latest raw snapshots in fragment order without adding spaces.
-The next update after 1,024 UTF-8 bytes starts a new fragment when the
-sample position advances. This bounds repeated text without resetting
-inference or inferring speaker turns.
+Partial, Stable and Final replace the entire snapshot for a (session,
+track, fragment) key. Require consecutive seq globally and consecutive
+revision per key, both from one. Concatenate the latest raw snapshots
+in fragment order without adding spaces. Reject updates after Final.
 
-A Partial end_sample is the input watermark, including any buffered context.
-Internal zero padding cannot advance it. The drain reason identifies text
-added at EOF. Require TrackEnded on each track, Completed and clean exit.
-Stable and Final are future work. The CLI writes synchronously, so a slow
-reader or one track draining can delay both tracks. Packet lateness and
-client receipt of Partial measure different stages.
+- Partial has no stable prefix. Stable marks the UTF-8 byte length of
+  the agreed prefix in stable_bytes. Two distinct observations must share
+  the words and following whitespace. A changing tail remains provisional.
+- A changed stable prefix cites the previous revision in correction_of.
+  A retraction can leave Stable at zero bytes. The current greedy model
+  only appends text. Replacement behavior is exercised in core tests.
+- Final freezes the entire snapshot. Boundary follows immediately. Once
+  a fragment reaches 1,024 bytes, the next suffix beginning with whitespace
+  closes it before starting another. This size boundary leaves the decoder
+  running. Automatic turn detection is future work.
+
+end_sample is an input watermark including buffered context. At EOF
+the final revision includes any decoded tail (reason drain) without
+advancing the watermark for padding. Silent tracks can end without text.
+Require TrackEnded on each track, Completed and clean exit. The CLI writes
+synchronously. A slow reader or one track draining can delay both tracks.
+Packet lateness and client receipt of text measure different stages.
 
 ## Recognize one file on Windows x64
 

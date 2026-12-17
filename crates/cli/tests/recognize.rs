@@ -54,6 +54,9 @@ fn independent_eof_and_live_partials() {
     let mut rev = [0; 2];
     let mut completed = false;
     let mut after_first = false;
+    let mut stable = [0; 2];
+    let mut finals = [false; 2];
+    let mut boundaries = [false; 2];
     for (i, line) in std::str::from_utf8(&out.stdout)
         .unwrap()
         .lines()
@@ -73,17 +76,43 @@ fn independent_eof_and_live_partials() {
         let t = v["track"].as_u64().unwrap() as usize;
         assert!(!ended[t]);
         match v["kind"].as_str().unwrap() {
-            "Partial" => {
+            "Partial" | "Stable" | "Final" => {
+                assert!(!finals[t]);
+                assert_eq!(v["raw"], v["rendered"]);
+                assert!(v["correction_of"].is_null());
                 after_first |= ended[0] && t == 1;
                 rev[t] += 1;
                 assert_eq!(v["fragment"], 1);
                 assert_eq!(v["revision"], rev[t]);
                 assert_eq!(v["start_sample"], t * 48000);
                 let raw = v["raw"].as_str().unwrap();
-                assert!(raw.len() > last[t].len() && raw.starts_with(&last[t]));
+                assert!(raw.starts_with(&last[t]));
+                let n = v["stable_bytes"].as_u64().unwrap() as usize;
+                assert!(raw.is_char_boundary(n) && n >= stable[t]);
+                if v["kind"] == "Final" {
+                    assert!(stable[t] > 0);
+                    assert_eq!(n, raw.len());
+                    finals[t] = true;
+                } else {
+                    assert!(raw.len() > last[t].len());
+                    assert_eq!(v["kind"] == "Stable", n > 0);
+                    if n > 0 {
+                        assert!(raw[n..].starts_with(char::is_whitespace));
+                        assert!(last[t][n..].starts_with(char::is_whitespace));
+                    }
+                }
+                stable[t] = n;
                 last[t] = raw.to_owned();
             }
-            "TrackEnded" => ended[t] = true,
+            "Boundary" => {
+                assert!(finals[t] && !boundaries[t]);
+                assert_eq!(v["fragment"], 1);
+                boundaries[t] = true;
+            }
+            "TrackEnded" => {
+                assert!(boundaries[t]);
+                ended[t] = true;
+            }
             "Packet" => {}
             _ => panic!("unexpected event"),
         }
