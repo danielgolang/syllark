@@ -7,7 +7,10 @@ by reusing the session. Session::run consumes it.
 
 ## Reproduce
 
-Run `cargo test --locked --offline --workspace` after fetching dependencies.
+The [mandatory formal gate](../workflow/verification.md#formal-gate) runs
+`python verification/gate.py` on every candidate. It checks the complete
+proof inventory and requires named Rust checks to actually execute.
+For individual diagnostics, run `cargo test --locked --offline --workspace` after fetching dependencies.
 For the Windows model suite follow the [CLI setup](../README.md)
 and enable all features. Separately run `python verification/prove.py`
 with z3-solver (tested with 5.5.0.0). Z3 is a verification dependency only.

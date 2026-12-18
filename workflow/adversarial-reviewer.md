@@ -24,3 +24,9 @@ findings with reproduction steps and final verdict.
 - PASS only when all applicable checks succeed and all exclusions are justified.
 
 Only PASS permits progress. A changed candidate needs a fresh reviewer.
+
+Run the [formal gate](verification.md#formal-gate) in isolation on the
+candidate. Compare the inventory with the base and the changed behavior.
+Challenge assumptions, check at least one mutation independently and
+record proof scope and gaps. Reject weakened properties, fake controls,
+removed coverage or a claim that the model proves the executable.

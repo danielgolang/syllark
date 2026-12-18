@@ -1,5 +1,7 @@
 # Syllark engineering journal
 
+[007 · Where did the packet delay come from?](007-packet-lag.md) · 19 December 2026
+
 [006 · Can a dictionary recover missing words?](006-vocabulary.md) · 14 December 2026
 
 [005 · A five-minute test for two speech streams](005-smoke.md) · 14 December 2026

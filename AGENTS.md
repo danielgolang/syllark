@@ -13,3 +13,9 @@ do not trigger recursive review. Keep private recordings and credentials
 out of the project. Paid comparisons require explicit user instruction.
 
 Document substantive experiments in the [engineering journal](docs/journal/README.md), including unsuccessful attempts. Distinguish published claims from measured results. Include reproducible inputs, charts for measured comparisons and limitations. Exclude private material, keys and restricted assets.
+
+## Mandatory formal verification
+
+Every candidate, including documentation and workflow edits, must pass
+the [formal gate](workflow/verification.md#formal-gate) on its exact tree
+before delivery. Both implementer and independent reviewer run it.

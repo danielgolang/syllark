@@ -27,3 +27,25 @@ are separate from routine verification and require explicit authorization.
 
 Follow the [review procedure](adversarial-reviewer.md). Preserve the verdict
 outside the reviewed tree or as a separate review-only record.
+
+## Formal gate
+
+Run `python verification/gate.py` from the repository root for **every**
+candidate, including rules, tests and docs. Use Python 3.10+ and the
+[proof dependencies](../verification/README.md#reproduce). Record the
+tree ID, command, solver version, individual results and offline test log.
+The reviewer reproduces this independently. Missing proof evidence, solver
+or dependencies block delivery. A counterexample to a required property,
+a missed negative control, an inconsistent premise or a failing test fails
+review. Unknown or timed-out proofs block delivery. No manual green override.
+
+For each change, identify affected safety properties and assumptions. For
+new or changed critical behavior, document the invariant, initial state,
+transition and trusted boundary. Add or update a machine-checked proof,
+a deliberately broken variant that produces a counterexample and a Rust
+test of the actual decision. Update the gate inventory in the same change.
+Critical behavior includes track routing, sample accounting, clocks,
+decoder provenance, revisions, finality, endpoint decisions and overload
+handling. For unchanged semantics explain why the existing proofs suffice.
+Keep accuracy and performance as empirical checks. The gate supplements
+all replay, native, review and delivery requirements above.

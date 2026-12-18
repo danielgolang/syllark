@@ -11,3 +11,7 @@
    request a new independent review. Only a matching PASS closes the task.
 6. Before delivery check for secrets, private data and unlicensed assets.
    Deliver only the reviewed content within the authorized scope.
+
+At design time list the safety properties and any change to the trusted
+boundary. At step 5 run the mandatory [formal gate](verification.md#formal-gate)
+on the frozen tree and attach its evidence to the review request.

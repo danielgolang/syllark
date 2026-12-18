@@ -11,3 +11,6 @@ audio and personal transcripts out of patches. Document third-party licenses.
 Follow the [development workflow](workflow/development.md) and
 [verification gates](workflow/verification.md). Independent review is required
 for documentation and tests as well as code.
+
+Before submitting any change, run the mandatory
+[formal gate](workflow/verification.md#formal-gate) and record its results.
