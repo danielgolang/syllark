@@ -1,10 +1,12 @@
+mod evidence;
+mod session;
 use std::{
     env,
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use syllark_core::{FRAME, Timeline};
+use syllark_core::Timeline;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -88,16 +90,16 @@ fn run() -> Result<()> {
     };
     let (call, n) = wav(&audio[0])?;
     let (mic, m) = wav(&audio[1])?;
-    let mut inputs = [call, mic];
     let timeline = Timeline::new(offsets, [n, m])?;
-    let mut decoder = if streaming {
-        let mut model = syllark_giga::Recognizer::load(args[1].as_ref(), args[2].as_ref())?;
-        let streams = [Some(model.stream()?), Some(model.stream()?)];
-        Some((model, streams))
+    let model = if streaming {
+        Some(syllark_giga::Recognizer::load(
+            args[1].as_ref(),
+            args[2].as_ref(),
+        )?)
     } else {
         None
     };
-    let mut transcripts = offsets.map(syllark_core::Transcript::new);
+    let playback = session::Session::new([call, mic], offsets, [n, m], model)?;
     let mode = if streaming { "stream" } else { "transport" };
     let mut out = io::stdout().lock();
     let session = format!(
@@ -122,72 +124,7 @@ fn run() -> Result<()> {
     if streaming {
         emit("Started", "")?;
     }
-    let mut buf = [0; FRAME as usize * 2];
-    for p in timeline {
-        let samples = &mut buf[..(p.end - p.start) as usize * 2];
-        inputs[p.track].read_exact(samples)?;
-        let hash = samples.iter().fold(0x811c9dc5u32, |h, &b| {
-            (h ^ u32::from(b)).wrapping_mul(16777619)
-        });
-        let fields = format!(
-            r#","track":{},"start_sample":{},"end_sample":{},"due_ns":{},"fnv32":{}"#,
-            p.track,
-            p.start,
-            p.end,
-            p.due.as_nanos(),
-            hash
-        );
-        while let Some(left) = p.due.checked_sub(origin.elapsed()) {
-            std::thread::sleep(left);
-        }
-        emit("Packet", &fields)?;
-
-        if let Some((model, streams)) = &mut decoder {
-            let slot = &mut streams[p.track];
-            let t = &mut transcripts[p.track];
-
-            let mut publish = |v: syllark_core::Snapshot| -> Result<()> {
-                use syllark_core::Stage;
-                let kind = match v.stage {
-                    Stage::Partial => "Partial",
-                    Stage::Stable => "Stable",
-                    Stage::Final => "Final",
-                };
-                let raw = serde_json::to_string(&v.raw)?;
-                let correction = serde_json::to_string(&v.correction_of)?;
-                emit(
-                    kind,
-                    &format!(
-                        r#","track":{},"fragment":{},"revision":{},"start_sample":{},"end_sample":{},"raw":{raw},"rendered":{raw},"stable_bytes":{},"reason":"{}","correction_of":{correction}"#,
-                        p.track, v.fragment, v.revision, v.start, v.end, v.stable_bytes, v.reason
-                    ),
-                )?;
-                if v.stage == Stage::Final {
-                    emit(
-                        "Boundary",
-                        &format!(
-                            r#","track":{},"fragment":{},"end_sample":{},"cause":"{}""#,
-                            p.track, v.fragment, v.end, v.reason
-                        ),
-                    )?;
-                }
-                Ok(())
-            };
-            let delta = model.advance(slot.as_mut().ok_or("already ended")?, samples)?;
-            for v in t.append(p.end, &delta)? {
-                publish(v)?;
-            }
-            if p.last {
-                let suffix = model.finish(slot.take().ok_or("duplicate EOF")?)?;
-                if let Some(v) = t.drain(p.end, &suffix)? {
-                    publish(v)?;
-                }
-            }
-        }
-        if p.last {
-            emit("TrackEnded", &format!(r#","track":{}"#, p.track))?;
-        }
-    }
+    playback.run(timeline, origin, &mut emit)?;
     emit("Completed", "")?;
     Ok(())
 }

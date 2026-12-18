@@ -288,3 +288,15 @@ feature groups are replay (01), recognition (02–03), transcript lifecycle
 (13). Run the one-hour gate at early feature completion and the four-hour
 gate before release. Recheck cross-feature interactions on the combined tree.
 Keep experimental vocabulary retries disabled and outside this critical path.
+
+## 04 · Stream invariants
+
+Keep the v1 CLI and the experiment separate. One closed Rust session owns
+the two file readers, decoder streams and transcripts. Validate each scheduled
+packet against the original sample ranges before reading. Abort on any
+inconsistency and require complete coverage before Completed. Only the local
+decoder may supply transcript text. A future speculative producer must stay
+outside this boundary. Check the transition model by induction with Z3,
+exercise the actual Rust decisions over finite domains and replay both tracks
+for one continuous hour. Scope and assumptions are in the
+[proof notes](../../verification/README.md).

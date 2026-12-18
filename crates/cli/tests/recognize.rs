@@ -122,3 +122,60 @@ fn independent_eof_and_live_partials() {
         assert_eq!(text, "Расскажите, чем вы занимались на последнем проекте?");
     }
 }
+
+#[test]
+fn silent_partner_cannot_inherit_speech() {
+    let model = env::var("SYLLARK_MODEL").unwrap();
+    let dll = env::var("SYLLARK_DLL").unwrap();
+    let speech = env::var("SYLLARK_SHORT").unwrap();
+    // ffmpeg may insert metadata chunks before the PCM payload.
+    let mut pcm = fs::read(&speech).unwrap();
+    let mut pos = 12;
+    loop {
+        let size = u32::from_le_bytes(pcm[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        if &pcm[pos..pos + 4] == b"data" {
+            pcm[pos + 8..pos + 8 + size].fill(0);
+            break;
+        }
+        pos += 8 + size + size % 2;
+    }
+    let path = env::temp_dir().join(format!("syllark-silence-{}.wav", std::process::id()));
+    let silence = path.to_str().unwrap();
+    let mut file = fs::File::create_new(&path).unwrap();
+    std::io::Write::write_all(&mut file, &pcm).unwrap();
+    drop(file);
+    let mut reference = None;
+    for (speaker, tracks) in [
+        (0, [speech.as_str(), silence]),
+        (1, [silence, speech.as_str()]),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_syllark"))
+            .args(["stream", &model, &dll])
+            .args(tracks)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut observed = vec![];
+        for line in std::str::from_utf8(&out.stdout).unwrap().lines() {
+            let e: serde_json::Value = serde_json::from_str(line).unwrap();
+            if e.get("raw").is_some() {
+                assert_eq!(e["track"], speaker);
+                observed.push((e["end_sample"].clone(), e["raw"].clone(), e["kind"].clone()));
+            }
+        }
+        let last = observed.last().unwrap();
+        assert_eq!(last.2, "Final");
+        assert_eq!(
+            last.1,
+            "Расскажите, чем вы занимались на последнем проекте?"
+        );
+        if let Some(first) = reference.replace(observed.clone()) {
+            assert_eq!(first, observed);
+        }
+    }
+    fs::remove_file(path).unwrap();
+}
